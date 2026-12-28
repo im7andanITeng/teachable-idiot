@@ -9,8 +9,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Required exact versions: tfjs 1.3.1 and @teachablemachine/image 0.8.3 -->
-    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.3/dist/teachablemachine-image.min.js"></script>
+    <script src="vendor/tf.min.js"></script>
+    <script src="vendor/teachablemachine-image.min.js"></script>
     <style>
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -28,7 +28,7 @@
         <header class="flex items-center justify-between px-1">
             <div>
                 <h1 class="text-lg font-bold tracking-tight text-white">Teachable Machine</h1>
-                <p class="text-[11px] text-slate-400">Hold any class &gt;90% for 1s to trigger sound</p>
+                <p class="text-[11px] text-slate-400">Hold a class at the needed confidence for 1s to trigger sound</p>
             </div>
             <button id="sound-toggle-btn" type="button" class="text-xs font-medium px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">
                 🔊 Sound: On
@@ -59,7 +59,7 @@
                     <span id="top-class-label" class="text-sm font-semibold text-white truncate">Waiting...</span>
                     <span id="top-class-conf" class="text-sm font-bold text-indigo-300 tabular-nums">0%</span>
                 </div>
-                <!-- Hold Progress Bar (fills when >90% for 1s) -->
+                <!-- Hold Progress Bar -->
                 <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
                     <div id="hold-progress-bar" class="h-full w-0 bg-gradient-to-r from-indigo-500 to-emerald-400 transition-[width] duration-75"></div>
                 </div>
@@ -74,6 +74,11 @@
             <button id="stop-btn" type="button" disabled class="py-3 px-5 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none border border-slate-700 text-slate-200 text-sm font-semibold transition">
                 Stop
             </button>
+        </div>
+
+        <div class="px-1">
+            <label for="confidence-slider" class="text-xs text-slate-300">Confidence needed: <span id="confidence-value">90%</span></label>
+            <input id="confidence-slider" type="range" min="50" max="90" value="90" class="w-full">
         </div>
 
         <!-- Compact Test Buttons Area at Bottom -->
@@ -124,8 +129,8 @@
         // ============================================================
         // CONFIGURATION
         // ============================================================
-        const MODEL_URL = "https://teachablemachine.withgoogle.com/models/Rfj8AjQaY/";
-        const CONFIDENCE_THRESHOLD = 0.90; // 90%
+        const MODEL_URL = "./model/";
+        let confidenceThreshold = 0.90;
         const HOLD_DURATION_MS = 1000;     // 1 second
         const COOLDOWN_MS = 1800;          // 1.8s cooldown after triggering
 
@@ -141,6 +146,8 @@
         const statusBadge = document.getElementById("status-badge");
         const topClassLabel = document.getElementById("top-class-label");
         const topClassConf = document.getElementById("top-class-conf");
+        const confidenceSlider = document.getElementById("confidence-slider");
+        const confidenceValue = document.getElementById("confidence-value");
         const holdProgressBar = document.getElementById("hold-progress-bar");
         const testButtonsContainer = document.getElementById("test-buttons-container");
         const actionBanner = document.getElementById("action-banner");
@@ -409,7 +416,12 @@
             try {
                 if (!model) {
                     setStatus("Loading model...", "loading");
-                    model = await tmImage.load(MODEL_URL + "model.json", MODEL_URL + "metadata.json");
+                    try {
+                        model = await tmImage.load(MODEL_URL + "model.json", MODEL_URL + "metadata.json");
+                    } catch (err) {
+                        console.error("Failed to load the classifier model:", err);
+                        throw new Error("Could not load the AI model. Make sure the model files are available and open this page through a web server.");
+                    }
                     classLabels = model.getClassLabels();
                     buildTestButtons(classLabels);
                     assignRandomSounds(classLabels);
@@ -481,11 +493,11 @@
                     }
 
                     const confPct = Math.round(best.probability * 100);
-                    topClassLabel.textContent = best.className;
+                    topClassLabel.textContent = best.probability >= confidenceThreshold ? best.className : "not sure...";
                     topClassConf.textContent = `${confPct}%`;
 
                     const now = performance.now();
-                    if (best.probability >= CONFIDENCE_THRESHOLD) {
+                    if (best.probability >= confidenceThreshold) {
                         if (heldClassName !== best.className) {
                             heldClassName = best.className;
                             holdStartTime = now;
@@ -517,6 +529,10 @@
         // ============================================================
         startBtn.addEventListener("click", startApp);
         stopBtn.addEventListener("click", stopApp);
+        confidenceSlider.addEventListener("input", () => {
+            confidenceThreshold = Number(confidenceSlider.value) / 100;
+            confidenceValue.textContent = `${confidenceSlider.value}%`;
+        });
 
         soundToggleBtn.addEventListener("click", () => {
             soundEnabled = !soundEnabled;
