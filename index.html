@@ -81,6 +81,24 @@
             <input id="confidence-slider" type="range" min="50" max="90" value="90" class="w-full">
         </div>
 
+        <section class="rounded-2xl bg-slate-900/80 border border-slate-800 p-3 space-y-2" aria-label="Mistakes">
+            <div class="flex items-center justify-between gap-2">
+                <span id="mistake-count" class="text-xs text-slate-300">Mistakes: 0</span>
+                <button id="wrong-btn" type="button" disabled class="text-xs px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 disabled:opacity-40">Wrong?</button>
+                <button id="download-csv-btn" type="button" class="text-xs px-3 py-2 rounded-xl bg-slate-800 border border-slate-700">Download CSV</button>
+            </div>
+            <div id="correction-panel" hidden class="space-y-2">
+                <p id="correction-prediction" class="text-xs text-slate-300"></p>
+                <label for="correct-class" class="text-xs text-slate-300">Right class</label>
+                <select id="correct-class" class="w-full rounded-xl bg-slate-800 text-white p-2"></select>
+                <div class="flex gap-2">
+                    <button id="save-mistake-btn" type="button" class="text-xs px-3 py-2 rounded-xl bg-indigo-600">Save mistake</button>
+                    <button id="cancel-mistake-btn" type="button" class="text-xs px-3 py-2 rounded-xl bg-slate-800">Cancel</button>
+                </div>
+            </div>
+            <p id="mistake-message" class="text-xs text-slate-300" role="status"></p>
+        </section>
+
         <!-- Compact Test Buttons Area at Bottom -->
         <footer class="pt-1 space-y-2.5">
             <div class="flex items-center justify-between px-1">
@@ -148,6 +166,12 @@
         const topClassConf = document.getElementById("top-class-conf");
         const confidenceSlider = document.getElementById("confidence-slider");
         const confidenceValue = document.getElementById("confidence-value");
+        const wrongBtn = document.getElementById("wrong-btn");
+        const mistakeCount = document.getElementById("mistake-count");
+        const mistakeMessage = document.getElementById("mistake-message");
+        const correctionPanel = document.getElementById("correction-panel");
+        const correctionPrediction = document.getElementById("correction-prediction");
+        const correctClass = document.getElementById("correct-class");
         const holdProgressBar = document.getElementById("hold-progress-bar");
         const testButtonsContainer = document.getElementById("test-buttons-container");
         const actionBanner = document.getElementById("action-banner");
@@ -166,6 +190,23 @@
         let mediaStream = null;
         let isRunning = false;
         let rafId = null;
+        let latestPrediction = null;
+        let pendingMistake = null;
+        const MISTAKES_KEY = "teachable-idiot-mistakes-v1";
+        let mistakes = [];
+        let mistakeStorageAvailable = true;
+        try {
+            const saved = localStorage.getItem(MISTAKES_KEY);
+            if (saved !== null) {
+                const parsed = JSON.parse(saved);
+                if (!Array.isArray(parsed)) throw new Error("Invalid saved mistakes");
+                mistakes = parsed;
+            }
+        } catch (err) {
+            mistakeStorageAvailable = false;
+            mistakeMessage.textContent = "Saved mistakes could not be read on this device.";
+        }
+        mistakeCount.textContent = `Mistakes: ${mistakes.length}`;
 
         // Hold-to-trigger state
         let heldClassName = null;
@@ -457,6 +498,8 @@
 
         function stopApp() {
             isRunning = false;
+            latestPrediction = null;
+            wrongBtn.disabled = true;
             if (rafId) {
                 cancelAnimationFrame(rafId);
                 rafId = null;
@@ -485,6 +528,7 @@
 
                 try {
                     const predictions = await model.predict(captureCanvas);
+                    if (!isRunning) return;
                     let best = predictions[0];
                     for (let i = 1; i < predictions.length; i++) {
                         if (predictions[i].probability > best.probability) {
@@ -493,6 +537,8 @@
                     }
 
                     const confPct = Math.round(best.probability * 100);
+                    latestPrediction = { time: new Date().toISOString(), prediction: best.className, confidence: best.probability };
+                    wrongBtn.disabled = false;
                     topClassLabel.textContent = best.probability >= confidenceThreshold ? best.className : "not sure...";
                     topClassConf.textContent = `${confPct}%`;
 
@@ -529,6 +575,58 @@
         // ============================================================
         startBtn.addEventListener("click", startApp);
         stopBtn.addEventListener("click", stopApp);
+        wrongBtn.addEventListener("click", () => {
+            if (!latestPrediction) return;
+            pendingMistake = { ...latestPrediction };
+            correctionPrediction.textContent = `AI's top guess: ${pendingMistake.prediction} (${Math.round(pendingMistake.confidence * 100)}%)`;
+            correctClass.replaceChildren();
+            const placeholder = new Option("Choose the right class", "");
+            placeholder.disabled = true;
+            placeholder.selected = true;
+            correctClass.add(placeholder);
+            classLabels.filter(label => label !== pendingMistake.prediction).forEach(label => correctClass.add(new Option(label, label)));
+            mistakeMessage.textContent = "";
+            correctionPanel.hidden = false;
+        });
+        document.getElementById("cancel-mistake-btn").addEventListener("click", () => {
+            pendingMistake = null;
+            correctionPanel.hidden = true;
+        });
+        document.getElementById("save-mistake-btn").addEventListener("click", () => {
+            if (!pendingMistake || !correctClass.value) {
+                mistakeMessage.textContent = "Choose the right class first.";
+                return;
+            }
+            if (!mistakeStorageAvailable) {
+                mistakeMessage.textContent = "Could not save mistakes on this device.";
+                return;
+            }
+            const updated = [...mistakes, { ...pendingMistake, correct: correctClass.value }];
+            try {
+                localStorage.setItem(MISTAKES_KEY, JSON.stringify(updated));
+                mistakes = updated;
+                mistakeCount.textContent = `Mistakes: ${mistakes.length}`;
+                pendingMistake = null;
+                correctionPanel.hidden = true;
+                mistakeMessage.textContent = "Mistake saved on this device.";
+            } catch (err) {
+                mistakeMessage.textContent = "Could not save mistakes on this device.";
+            }
+        });
+        document.getElementById("download-csv-btn").addEventListener("click", () => {
+            const cell = value => {
+                let text = String(value);
+                if (/^[\s\u0000-\u001f]*[=+@\-]/.test(text)) text = "'" + text;
+                return `"${text.replace(/"/g, '""')}"`;
+            };
+            const rows = [["time", "AI said", "confidence", "right answer"], ...mistakes.map(item => [item.time, item.prediction, item.confidence, item.correct])];
+            const url = URL.createObjectURL(new Blob([rows.map(row => row.map(cell).join(",")).join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" }));
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "mistakes.csv";
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
         confidenceSlider.addEventListener("input", () => {
             confidenceThreshold = Number(confidenceSlider.value) / 100;
             confidenceValue.textContent = `${confidenceSlider.value}%`;
